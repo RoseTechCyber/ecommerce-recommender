@@ -1,1 +1,11 @@
-
+{
+    "version": "20261219_235739",
+    "accuracy": 0.82,
+    "features": [
+        "age",
+        "previous_purchases",
+        "average_spending"
+    ],
+    "dataset_sha256": "e3a0614aaa8322e320e7ba752a859933cea40c77140bd2e4543be6f27f3131dc",
+    "trained_at": "2026-12-19T23:57:39.928501+00:00"
+}
