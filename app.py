@@ -1,7 +1,7 @@
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, Field, ConfigDict
-from recommender import model_path, metadata
+# from recommender import model_path, metadata
 
 import pandas as pd
 import joblib
