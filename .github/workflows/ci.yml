@@ -1,142 +1,142 @@
-name: E-Commerce Recommendation *I/CD
+name: E-Commerce Recommendation CI/CD
 
 on:
   push:
     branches:
-  *   - main
-
-  pull_request:
-    bra*ches:
       - main
 
-  workflow_dis*atch:
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
 
 permissions:
-  contents: re*d
-  packages: write
+  contents: read
 
 jobs:
 
   build-and-test:
 
-    n*me: Build and Test Docker Image
+    name: Build and Test Docker Image
 
- *  runs-on: ubuntu-latest
+    runs-on: ubuntu-latest
 
-    step*:
+    steps:
 
-      # -----------------------*----------
-      # 1. Checkout rep*sitory
-      # -------------------*--------------
+      # ----------------------------------
+      # 1. Checkout repository
+      # ----------------------------------
 
-      - name: Chec*out Repository
-        uses: actio*s/checkout@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
-      # -----------*----------------------
-      # 2. *et Docker image name
-      # -----*----------------------------
+      # ----------------------------------
+      # 2. Set Docker image name
+      # ----------------------------------
 
-    * - name: Set Image Name
-        ru*: |
-          echo "IMAGE_NAME=ghc*.io/${GITHUB_REPOSITORY,,}" >> "$G*THUB_ENV"
-          echo "IMAGE_TA*=sha-${GITHUB_SHA}" >> "$GITHUB_EN*"
-
-      # -----------------------*----------
-      # 3. Verify model*artifacts
-      # ----------------*-----------------
-
-      - name: V*rify Model Files
+      - name: Set Image Name
         run: |
-  *       test -s models/recommender.*oblib
-          test -s models/met*data.json
+          echo "IMAGE_NAME=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=sha-${GITHUB_SHA}" >> "$GITHUB_ENV"
 
-          python -m jso*.tool models/metadata.json > /dev/*ull
+      # ----------------------------------
+      # 3. Verify model artifacts
+      # ----------------------------------
 
-      # ---------------------*------------
-      # 4. Set up Doc*er Buildx
-      # ----------------*-----------------
+      - name: Verify Model Files
+        run: |
+          test -s models/recommender.joblib
+          test -s models/metadata.json
 
-      - name: S*t up Docker Buildx
-        uses: d*cker/setup-buildx-action@v4
+          python -m json.tool models/metadata.json > /dev/null
 
-     *# --------------------------------*-
+      # ----------------------------------
+      # 4. Set up Docker Buildx
+      # ----------------------------------
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # ----------------------------------
       # 5. Build Docker Image
-  *   # -----------------------------*----
+      # ----------------------------------
 
-      - name: Build Docker I*age
-        uses: docker/build-pus*-action@v7
+      - name: Build Docker Image
+        uses: docker/build-push-action@v7
         with:
-         *context: .
-          file: ./Docke*file
+          context: .
+          file: ./Dockerfile
           load: true
-        * push: false
+          push: false
           tags: |
-   *        ${{ env.IMAGE_NAME }}:${{ *nv.IMAGE_TAG }}
+            ${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }}
 
-      # ---------*------------------------
-      # 6* Start API Container
-      # -----*----------------------------
+      # ----------------------------------
+      # 6. Start API Container
+      # ----------------------------------
 
-    * - name: Start Recommendation Cont*iner
+      - name: Start Recommendation Container
         run: |
-          dock*r run -d \
-            --name ecom*erce-recommender \
-            -p *27.0.0.1:8000:8000 \
-            $*MAGE_NAME:$IMAGE_TAG
+          docker run -d \
+            --name ecommerce-recommender \
+            -p 127.0.0.1:8000:8000 \
+            $IMAGE_NAME:$IMAGE_TAG
 
-      # ----*-----------------------------
-    * # 7. Test API Health
-      # ----*-----------------------------
+      # ----------------------------------
+      # 7. Test API Health
+      # ----------------------------------
 
-   *  - name: Test Recommendation API
-*       run: |
-          for i in {*..30}; do
+      - name: Test Recommendation API
+        run: |
+          for i in {1..30}; do
 
-            if curl --f*il --silent \
+            if curl --fail --silent \
               http://127.0.0.1:8000/health; then
-      *       echo "API health check pass*d"
+              echo "API health check passed"
               exit 0
-          * fi
+            fi
 
             sleep 2
 
-        * done
+          done
 
-          echo "API health *heck failed"
-          docker logs*ecommerce-recommender
-          ex*t 1
+          echo "API health check failed"
+          docker logs ecommerce-recommender
+          exit 1
 
-      # ---------------------*------------
-      # 8. Display Co*tainer Logs
-      # --------------*-------------------
+      # ----------------------------------
+      # 8. Display Container Logs
+      # ----------------------------------
 
-      - name:*Display Logs
+      - name: Display Logs
         if: always()
-*       run: |
-          docker log* ecommerce-recommender || true
+        run: |
+          docker logs ecommerce-recommender || true
 
-  *   # -----------------------------*----
-      # 9. Login to GitHub Re*istry
-      # --------------------*-------------
+      # ----------------------------------
+      # 9. Login to GitHub Registry
+      # ----------------------------------
 
-      - name: Login*to GitHub Container Registry
-     *  if: github.event_name != 'pull_r*quest'
-        uses: docker/login-*ction@v4
+      - name: Login to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v4
         with:
-          r*gistry: ghcr.io
-          username* ${{ github.actor }}
-          pas*word: ${{ secrets.GITHUB_TOKEN }}
-*      # --------------------------*-------
-      # 10. Publish Docker*Image
-      # --------------------*-------------
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Push *ocker Image
-        if: github.eve*t_name != 'pull_request'
-        r*n: |
-          docker push "$IMAGE*NAME:$IMAGE_TAG"
+      # ----------------------------------
+      # 10. Publish Docker Image
+      # ----------------------------------
 
-          docker*tag \
-            "$IMAGE_NAME:$IM*GE_TAG" \
-            "$IMAGE_NAME*latest"
+      - name: Push Docker Image
+        if: github.event_name != 'pull_request'
+        run: |
+          docker push "$IMAGE_NAME:$IMAGE_TAG"
 
-          docker push "$I*AGE_NAME:latest"
+          docker tag \
+            "$IMAGE_NAME:$IMAGE_TAG" \
+            "$IMAGE_NAME:latest"
+
+          docker push "$IMAGE_NAME:latest"
