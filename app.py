@@ -118,6 +118,7 @@ def health():
     return {
         "status": "healthy",
         "model_version": metadata["version"]
+        "service": "ecommerce-recommender"
     }
 
 
