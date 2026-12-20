@@ -5,5 +5,5 @@ pandas
 numpy
 joblib
 pydantic
-prometheus-client
+prometheus_client
 streamlit
