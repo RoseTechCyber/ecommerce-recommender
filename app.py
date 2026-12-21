@@ -189,6 +189,8 @@ MODEL_INFO = Gauge(
     ["version"]
 )
 
+model_health.set(1)
+
 @app.get("/health")
 def health():
     return {
@@ -298,5 +300,10 @@ def recommend(request: RecommendationRequest):
             time.perf_counter() - start_time
         )
 
-metrics_app = make_asgi_app()
-@app.mount("/metrics", metrics_app)
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+
+    return Response(
+        content=generate_latest(),
+        media_type=CONTENT_TYPE_LATEST
+    )
