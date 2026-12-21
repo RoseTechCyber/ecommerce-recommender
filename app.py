@@ -1,4 +1,4 @@
-from prometheus_client import (Counter, Histogram, Gauge, make_asgi_app)
+from prometheus_client import (Counter, Histogram, Gauge, generate_latest, CONTENT_TYPE_LATEST)
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, Field, ConfigDict
