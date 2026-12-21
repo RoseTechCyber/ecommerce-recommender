@@ -16,6 +16,10 @@ app = FastAPI(
     version="1.0"
 )
 
+metrics_app = make_asgi_app()
+
+app.mount("/metrics", metrics_app)
+
 logging.basicConfig(level=logging.INFO)
 
 logger = logging.getLogger("recommendation-api")
@@ -39,6 +43,10 @@ expected_api_features = [
     "average_spending"
 ]
 
+MODEL_INFO.labels(
+    version=metadata["version"]
+).set(1)
+
 metadata_features = metadata["features"]
 
 if metadata_features != expected_api_features:
@@ -61,6 +69,8 @@ elif model.n_features_in_ != len(metadata_features):
     )
 
 print("Model schema validation successful!")
+
+
 
 class CustomerFeatures(BaseModel):
 
@@ -112,7 +122,47 @@ class RecommendationRequest(BaseModel):
             }
         }
     )
+# ----------------------------------------
+# PROMETHEUS MONITORING
+# ----------------------------------------
 
+RECOMMENDATION_REQUESTS = Counter(
+    "recommendation_requests_total",
+    "Total recommendation requests"
+)
+
+RECOMMENDATION_ERRORS = Counter(
+    "recommendation_errors_total",
+    "Total recommendation processing errors"
+)
+
+RECOMMENDATION_LATENCY = Histogram(
+    "recommendation_latency_seconds",
+    "Recommendation processing latency",
+    buckets=(
+        0.005,
+        0.01,
+        0.025,
+        0.05,
+        0.1,
+        0.25,
+        0.5,
+        1.0,
+        2.5,
+        5.0
+    )
+)
+
+RECOMMENDATION_PREDICTIONS = Counter(
+    "recommendation_predictions_total",
+    "Successfully returned recommendation responses"
+)
+
+MODEL_INFO = Gauge(
+    "model_info",
+    "Active recommendation model",
+    ["version"]
+)
 
 @app.get("/health")
 def health():
@@ -126,41 +176,48 @@ def health():
 @app.post("/recommend")
 def recommend(request: RecommendationRequest):
 
+    RECOMMENDATION_REQUESTS.inc()
+
     start_time = time.perf_counter()
 
     try:
 
-        # Get expected features from metadata
+        # ---------------------------------
+        # 1. Read expected features
+        # ---------------------------------
+
         expected_features = metadata["features"]
 
-        # Convert Pydantic model into dictionary
         received_features = request.features.model_dump()
 
-        # Validate feature schema
-        if set(received_features.keys()) != set(expected_features):
+        # ---------------------------------
+        # 2. Validate model schema
+        # ---------------------------------
+
+        if set(received_features) != set(expected_features):
 
             raise HTTPException(
                 status_code=422,
-                detail={
-                    "message": "Feature schema mismatch",
-                    "expected": expected_features,
-                    "received": list(received_features.keys())
-                }
+                detail="Feature names do not match model schema"
             )
 
-        # Construct DataFrame in correct order
+        # ---------------------------------
+        # 3. Prepare model input
+        # ---------------------------------
+
         input_data = pd.DataFrame(
             [[received_features[f] for f in expected_features]],
             columns=expected_features
         )
 
-        # Generate prediction probabilities
+        # ---------------------------------
+        # 4. Generate recommendations
+        # ---------------------------------
+
         probabilities = model.predict_proba(input_data)[0]
 
-        # Retrieve product classes
         product_ids = model.classes_
 
-        # Rank highest probabilities first
         ranked_indices = probabilities.argsort()[::-1]
 
         recommendations = []
@@ -172,6 +229,12 @@ def recommend(request: RecommendationRequest):
                 "score": float(probabilities[index])
             })
 
+        # ---------------------------------
+        # 5. Record successful prediction
+        # ---------------------------------
+
+        RECOMMENDATION_PREDICTIONS.inc()
+
         response_time = time.perf_counter() - start_time
 
         logger.info(
@@ -182,7 +245,10 @@ def recommend(request: RecommendationRequest):
         return {
             "recommendations": recommendations,
             "model_version": metadata["version"],
-            "response_time_seconds": round(response_time, 4)
+            "response_time_seconds": round(
+                response_time,
+                4
+            )
         }
 
     except HTTPException:
@@ -190,9 +256,19 @@ def recommend(request: RecommendationRequest):
 
     except Exception:
 
-        logger.exception("Recommendation request failed")
+        RECOMMENDATION_ERRORS.inc()
+
+        logger.exception(
+            "Recommendation request failed"
+        )
 
         raise HTTPException(
             status_code=500,
             detail="Recommendation service error"
+        )
+
+    finally:
+
+        RECOMMENDATION_LATENCY.observe(
+            time.perf_counter() - start_time
         )
