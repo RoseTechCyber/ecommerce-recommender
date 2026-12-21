@@ -16,6 +16,35 @@ app = FastAPI(
     version="1.0"
 )
 
+# -----------------------------------------
+# PROMETHEUS METRICS
+# -----------------------------------------
+
+recommendation_requests = Counter(
+    "recommendation_requests_total",
+    "Total recommendation API requests"
+)
+
+recommendation_success = Counter(
+    "recommendation_success_total",
+    "Successful recommendation requests"
+)
+
+recommendation_errors = Counter(
+    "recommendation_errors_total",
+    "Failed recommendation processing requests"
+)
+
+recommendation_latency = Histogram(
+    "recommendation_latency_seconds",
+    "Recommendation processing time in seconds"
+)
+
+model_health = Gauge(
+    "recommendation_model_health",
+    "Recommendation model health status"
+)
+
 logging.basicConfig(level=logging.INFO)
 
 logger = logging.getLogger("recommendation-api")
