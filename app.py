@@ -16,10 +16,6 @@ app = FastAPI(
     version="1.0"
 )
 
-metrics_app = make_asgi_app()
-
-app.mount("/metrics", metrics_app)
-
 logging.basicConfig(level=logging.INFO)
 
 logger = logging.getLogger("recommendation-api")
@@ -272,3 +268,6 @@ def recommend(request: RecommendationRequest):
         RECOMMENDATION_LATENCY.observe(
             time.perf_counter() - start_time
         )
+
+metrics_app = make_asgi_app()
+@app.mount("/metrics", metrics_app)
