@@ -68,10 +68,6 @@ expected_api_features = [
     "average_spending"
 ]
 
-MODEL_INFO.labels(
-    version=metadata["version"]
-).set(1)
-
 metadata_features = metadata["features"]
 
 if metadata_features != expected_api_features:
@@ -148,46 +144,16 @@ class RecommendationRequest(BaseModel):
         }
     )
 # ----------------------------------------
-# PROMETHEUS MONITORING
-# ----------------------------------------
-
-RECOMMENDATION_REQUESTS = Counter(
-    "recommendation_requests_total",
-    "Total recommendation requests"
-)
-
-RECOMMENDATION_ERRORS = Counter(
-    "recommendation_errors_total",
-    "Total recommendation processing errors"
-)
-
-RECOMMENDATION_LATENCY = Histogram(
-    "recommendation_latency_seconds",
-    "Recommendation processing latency",
-    buckets=(
-        0.005,
-        0.01,
-        0.025,
-        0.05,
-        0.1,
-        0.25,
-        0.5,
-        1.0,
-        2.5,
-        5.0
-    )
-)
-
-RECOMMENDATION_PREDICTIONS = Counter(
-    "recommendation_predictions_total",
-    "Successfully returned recommendation responses"
-)
 
 MODEL_INFO = Gauge(
     "model_info",
     "Active recommendation model",
     ["version"]
 )
+
+MODEL_INFO.labels(
+    version=metadata["version"]
+).set(1)
 
 model_health.set(1)
 
