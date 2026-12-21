@@ -1,66 +1,127 @@
-from prometheus_client import (Counter, Histogram, Gauge, generate_latest, CONTENT_TYPE_LATEST)
-from fastapi import FastAPI, HTTPException, Depends
-from fastapi.security import HTTPBearer
-from pydantic import BaseModel, Field, ConfigDict
-# from recommender import model_path, metadata
-
-import pandas as pd
-import joblib
-import json
 import os
+import json
 import time
 import logging
 
+from pathlib import Path
+
+import pandas as pd
+import joblib
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import Response
+
+from pydantic import BaseModel, Field, ConfigDict
+
+from prometheus_client import (
+    Counter,
+    Histogram,
+    Gauge,
+    generate_latest,
+    CONTENT_TYPE_LATEST
+)
+
+
+# ==========================================
+# 1. APPLICATION CONFIGURATION
+# ==========================================
+
 app = FastAPI(
     title="E-Commerce Recommendation API",
-    version="1.0"
-)
-
-# -----------------------------------------
-# PROMETHEUS METRICS
-# -----------------------------------------
-
-recommendation_requests = Counter(
-    "recommendation_requests_total",
-    "Total recommendation API requests"
-)
-
-recommendation_success = Counter(
-    "recommendation_success_total",
-    "Successful recommendation requests"
-)
-
-recommendation_errors = Counter(
-    "recommendation_errors_total",
-    "Failed recommendation processing requests"
-)
-
-recommendation_latency = Histogram(
-    "recommendation_latency_seconds",
-    "Recommendation processing time in seconds"
-)
-
-model_health = Gauge(
-    "recommendation_model_health",
-    "Recommendation model health status"
+    version="1.0.0"
 )
 
 logging.basicConfig(level=logging.INFO)
 
 logger = logging.getLogger("recommendation-api")
 
-security = HTTPBearer()
 
-MODEL_PATH = os.getenv(
-    "MODEL_PATH",
-    "models/recommender.joblib"
+# ==========================================
+# 2. PROMETHEUS METRICS
+# ==========================================
+
+RECOMMENDATION_REQUESTS = Counter(
+    "recommendation_requests_total",
+    "Total recommendation requests"
 )
 
-# Load model once
+RECOMMENDATION_SUCCESS = Counter(
+    "recommendation_success_total",
+    "Total successful recommendation requests"
+)
+
+RECOMMENDATION_ERRORS = Counter(
+    "recommendation_errors_total",
+    "Total recommendation processing errors"
+)
+
+RECOMMENDATION_LATENCY = Histogram(
+    "recommendation_latency_seconds",
+    "Recommendation processing latency in seconds",
+    buckets=(
+        0.005,
+        0.01,
+        0.025,
+        0.05,
+        0.1,
+        0.25,
+        0.5,
+        1.0,
+        2.5,
+        5.0
+    )
+)
+
+MODEL_HEALTH = Gauge(
+    "recommendation_model_health",
+    "Recommendation model availability"
+)
+
+MODEL_INFO = Gauge(
+    "model_info",
+    "Active recommendation model",
+    ["version"]
+)
+
+
+# ==========================================
+# 3. LOAD MODEL AND METADATA
+# ==========================================
+
+BASE_DIR = Path(__file__).resolve().parent
+
+MODEL_PATH = Path(
+    os.getenv(
+        "MODEL_PATH",
+        str(BASE_DIR / "models" / "recommender.joblib")
+    )
+)
+
+METADATA_PATH = BASE_DIR / "models" / "metadata.json"
+
+if not MODEL_PATH.is_file():
+    raise FileNotFoundError(
+        f"Model not found: {MODEL_PATH}"
+    )
+
+if MODEL_PATH.stat().st_size == 0:
+    raise RuntimeError(
+        "Model file is empty"
+    )
+
 model = joblib.load(MODEL_PATH)
 
-with open("models/metadata.json") as file:
+with open(
+    METADATA_PATH,
+    "r",
+    encoding="utf-8"
+) as file:
     metadata = json.load(file)
+
+
+# ==========================================
+# 4. VALIDATE MODEL SCHEMA
+# ==========================================
 
 expected_api_features = [
     "age",
@@ -85,37 +146,56 @@ if hasattr(model, "feature_names_in_"):
         )
 
 elif model.n_features_in_ != len(metadata_features):
+
     raise RuntimeError(
-        "Trained model feature count does not match metadata"
+        "Model feature count does not match metadata"
     )
 
-print("Model schema validation successful!")
+logger.info("Model schema validation successful")
 
 
+# ==========================================
+# 5. REGISTER ACTIVE MODEL
+# ==========================================
+
+MODEL_HEALTH.set(1)
+
+MODEL_INFO.labels(
+    version=metadata["version"]
+).set(1)
+
+logger.info(
+    "Model version %s loaded successfully",
+    metadata["version"]
+)
+
+
+# ==========================================
+# 6. REQUEST MODELS
+# ==========================================
 
 class CustomerFeatures(BaseModel):
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(
+        extra="forbid"
+    )
 
     age: int = Field(
         ...,
         ge=18,
         le=120,
-        description="Customer age",
         examples=[25]
     )
 
     previous_purchases: int = Field(
         ...,
         ge=0,
-        description="Number of previous purchases",
         examples=[8]
     )
 
     average_spending: float = Field(
         ...,
         ge=0,
-        description="Average customer spending",
         examples=[15000.0]
     )
 
@@ -127,44 +207,42 @@ class RecommendationRequest(BaseModel):
     top_n: int = Field(
         default=5,
         ge=1,
-        le=20,
-        description="Number of recommended products"
+        le=20
     )
 
     model_config = ConfigDict(
         json_schema_extra={
-            "example": {
-                "features": {
-                    "age": 25,
-                    "previous_purchases": 8,
-                    "average_spending": 15000.0
-                },
-                "top_n": 5
-            }
+            "examples": [
+                {
+                    "features": {
+                        "age": 25,
+                        "previous_purchases": 8,
+                        "average_spending": 15000.0
+                    },
+                    "top_n": 5
+                }
+            ]
         }
     )
-# ----------------------------------------
 
-MODEL_INFO = Gauge(
-    "model_info",
-    "Active recommendation model",
-    ["version"]
-)
 
-MODEL_INFO.labels(
-    version=metadata["version"]
-).set(1)
-
-model_health.set(1)
+# ==========================================
+# 7. HEALTH ENDPOINT
+# ==========================================
 
 @app.get("/health")
 def health():
+
     return {
         "status": "healthy",
-        "model_version": metadata["version"]
+        "model_version": metadata["version"],
         "service": "ecommerce-recommender"
     }
 
+
+# ==========================================
+# 8. RECOMMENDATION ENDPOINT
+# ==========================================
 
 @app.post("/recommend")
 def recommend(request: RecommendationRequest):
@@ -175,17 +253,9 @@ def recommend(request: RecommendationRequest):
 
     try:
 
-        # ---------------------------------
-        # 1. Read expected features
-        # ---------------------------------
-
         expected_features = metadata["features"]
 
         received_features = request.features.model_dump()
-
-        # ---------------------------------
-        # 2. Validate model schema
-        # ---------------------------------
 
         if set(received_features) != set(expected_features):
 
@@ -194,18 +264,10 @@ def recommend(request: RecommendationRequest):
                 detail="Feature names do not match model schema"
             )
 
-        # ---------------------------------
-        # 3. Prepare model input
-        # ---------------------------------
-
         input_data = pd.DataFrame(
             [[received_features[f] for f in expected_features]],
             columns=expected_features
         )
-
-        # ---------------------------------
-        # 4. Generate recommendations
-        # ---------------------------------
 
         probabilities = model.predict_proba(input_data)[0]
 
@@ -222,11 +284,7 @@ def recommend(request: RecommendationRequest):
                 "score": float(probabilities[index])
             })
 
-        # ---------------------------------
-        # 5. Record successful prediction
-        # ---------------------------------
-
-        RECOMMENDATION_PREDICTIONS.inc()
+        RECOMMENDATION_SUCCESS.inc()
 
         response_time = time.perf_counter() - start_time
 
@@ -238,13 +296,14 @@ def recommend(request: RecommendationRequest):
         return {
             "recommendations": recommendations,
             "model_version": metadata["version"],
-            "response_time_seconds": round(
+            "response_time_seconds":  round(
                 response_time,
                 4
             )
         }
 
     except HTTPException:
+
         raise
 
     except Exception:
@@ -265,6 +324,11 @@ def recommend(request: RecommendationRequest):
         RECOMMENDATION_LATENCY.observe(
             time.perf_counter() - start_time
         )
+
+
+# ==========================================
+# 9. PROMETHEUS METRICS ENDPOINT
+# ==========================================
 
 @app.get("/metrics", include_in_schema=False)
 def metrics():
